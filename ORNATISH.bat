@@ -7,3 +7,4 @@ if %errorlevel% neq 0 (
   exit /b
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy\windows\install-task.ps1"
+if %errorlevel% neq 0 pause

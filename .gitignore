@@ -9,3 +9,5 @@ bot.log
 .DS_Store
 data.db
 *.db-journal
+install.log
+python_install.log

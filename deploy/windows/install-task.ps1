@@ -10,57 +10,128 @@
 #  5. Botni ishga tushirib, logdan tekshiradi
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # yuklab olishni juda sekinlashtirmasin
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $bat  = Join-Path $root "deploy\windows\run.bat"
 $name = "TelegramPhotoBot"
 Set-Location $root
 
+# Hamma narsa install.log ga ham yoziladi: xato bo'lsa shu faylni yuboring
+try { Start-Transcript -Path (Join-Path $root "install.log") -Force | Out-Null } catch {}
+
 function Step($t) { Write-Host ""; Write-Host "==> $t" -ForegroundColor Cyan }
-function Fail($t) { Write-Host ""; Write-Host "XATO: $t" -ForegroundColor Red; Read-Host "Yopish uchun Enter"; exit 1 }
+function Fail($t) {
+    Write-Host ""; Write-Host "XATO: $t" -ForegroundColor Red
+    Write-Host "To'liq log: $root\install.log"
+    try { Stop-Transcript | Out-Null } catch {}
+    Read-Host "Yopish uchun Enter"; exit 1
+}
+# Kutilmagan xato bo'lsa ham oyna yopilib ketmasin
+trap { Fail ("Kutilmagan xato: " + $_.Exception.Message + "`n" + $_.InvocationInfo.PositionMessage) }
 
 # --- 0. Tekshiruvlar ---
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) { Fail "Admin huquqi kerak. O'RNATISH.bat ni ishga tushiring." }
+if (-not $isAdmin) { Fail "Admin huquqi kerak. ORNATISH.bat ni ishga tushiring." }
 if (-not (Test-Path (Join-Path $root ".env"))) { Fail ".env fayli topilmadi: $root (Mac'dan ko'chiring)" }
 if (-not (Test-Path (Join-Path $root "data.db"))) {
     Write-Host "Diqqat: data.db yo'q, bot bo'sh baza bilan boshlaydi." -ForegroundColor Yellow
 }
 
-# --- 1. Python 3.12 ---
-# 3.12 aniq tanlangan: requirements.txt dagi versiyalar eng yangi Python'da o'rnatilmasligi mumkin.
-function Find-Python {
-    $cands = @(
-        "$env:ProgramFiles\Python312\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
-    )
-    foreach ($c in $cands) { if (Test-Path $c) { return $c } }
-    try { $p = & py -3.12 -c "import sys; print(sys.executable)" 2>$null; if ($LASTEXITCODE -eq 0 -and $p) { return $p.Trim() } } catch {}
+# --- 1. Python ---
+# Mos versiyalar: 3.10 - 3.13 (requirements.txt dagi kutubxonalar 3.14+ ga hali tayyor emas).
+# Avval 3.12 qidiriladi, bo'lmasa mavjud boshqa mos versiya, bo'lmasa 3.12 o'rnatiladi.
+$goodVersions = @("3.12", "3.13", "3.11", "3.10")
+
+function Test-Py($exe) {
+    if (-not $exe -or -not (Test-Path $exe)) { return $null }
+    try {
+        $v = & $exe -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $goodVersions -contains "$v".Trim()) { return $exe }
+    } catch {}
     return $null
 }
 
-Step "Python 3.12 tekshirilmoqda"
+function Find-Python {
+    foreach ($v in $goodVersions) {
+        $n = $v.Replace(".", "")
+        $cands = @(
+            "$env:ProgramFiles\Python$n\python.exe",
+            "${env:ProgramFiles(x86)}\Python$n\python.exe",
+            "$env:LOCALAPPDATA\Programs\Python\Python$n\python.exe",
+            "C:\Python$n\python.exe"
+        )
+        # Boshqa foydalanuvchilar papkasiga o'rnatilgan bo'lsa ham
+        Get-ChildItem "C:\Users\*\AppData\Local\Programs\Python\Python$n\python.exe" -ErrorAction SilentlyContinue |
+            ForEach-Object { $cands += $_.FullName }
+        foreach ($c in $cands) { $r = Test-Py $c; if ($r) { return $r } }
+        foreach ($launcher in @("py", "$env:windir\py.exe", "$env:LOCALAPPDATA\Programs\Python\Launcher\py.exe")) {
+            try {
+                $p = & $launcher "-$v" -c "import sys; print(sys.executable)" 2>$null
+                if ($LASTEXITCODE -eq 0 -and $p) { $r = Test-Py "$p".Trim(); if ($r) { return $r } }
+            } catch {}
+        }
+    }
+    return $null
+}
+
+function Get-File($url, $out) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try { Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing; if ((Get-Item $out).Length -gt 1MB) { return $true } }
+    catch { Write-Host "Invoke-WebRequest ishlamadi: $($_.Exception.Message)" -ForegroundColor Yellow }
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --fail -o $out $url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $out) -and (Get-Item $out).Length -gt 1MB) { return $true }
+        Write-Host "curl ham ishlamadi" -ForegroundColor Yellow
+    }
+    try { Start-BitsTransfer -Source $url -Destination $out; if ((Get-Item $out).Length -gt 1MB) { return $true } }
+    catch { Write-Host "BITS ham ishlamadi: $($_.Exception.Message)" -ForegroundColor Yellow }
+    return $false
+}
+
+Step "Python tekshirilmoqda"
 $py = Find-Python
 if (-not $py) {
-    Write-Host "Python 3.12 topilmadi, o'rnatilmoqda (bir necha daqiqa)..."
-    $ok = $false
+    Write-Host "Mos Python topilmadi, 3.12 o'rnatilmoqda (bir necha daqiqa)..."
+
+    # 1-usul: winget
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        & winget install -e --id Python.Python.3.12 --scope machine --silent `
-            --accept-package-agreements --accept-source-agreements
-        $py = Find-Python; $ok = [bool]$py
-    }
-    if (-not $ok) {
-        $url = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
-        $exe = Join-Path $env:TEMP "python-3.12-setup.exe"
-        Write-Host "python.org dan yuklanmoqda: $url"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
-        Start-Process -FilePath $exe -Wait -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_launcher=1"
+        Write-Host "winget orqali..."
+        try {
+            & winget install -e --id Python.Python.3.12 --scope machine --silent `
+                --accept-package-agreements --accept-source-agreements --disable-interactivity
+            Write-Host "winget natijasi: $LASTEXITCODE"
+        } catch { Write-Host "winget xatosi: $($_.Exception.Message)" -ForegroundColor Yellow }
         $py = Find-Python
+    } else { Write-Host "winget yo'q, o'tkazib yuborildi." }
+
+    # 2-usul: python.org o'rnatuvchisi (avval hamma uchun, bo'lmasa faqat shu foydalanuvchi uchun)
+    if (-not $py) {
+        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
+        $url = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-$arch.exe"
+        $exe = Join-Path $env:TEMP "python-3.12.10-setup.exe"
+        Write-Host "python.org dan yuklanmoqda: $url"
+        if (-not (Get-File $url $exe)) { Fail "Python yuklab olinmadi. Internetni tekshiring yoki $url ni brauzerda ochib qo'lda o'rnating." }
+        foreach ($mode in @("InstallAllUsers=1", "InstallAllUsers=0")) {
+            $ilog = Join-Path $root "python_install.log"
+            Write-Host "O'rnatilmoqda ($mode)..."
+            $proc = Start-Process -FilePath $exe -Wait -PassThru `
+                -ArgumentList "/quiet $mode PrependPath=1 Include_test=0 Include_launcher=1 /log `"$ilog`""
+            Write-Host "O'rnatuvchi natijasi: $($proc.ExitCode)"
+            if ($proc.ExitCode -eq 1618) { Fail "Boshqa dastur o'rnatilmoqda (Windows Update?). Tugashini kutib, ORNATISH.bat ni qayta bosing." }
+            $py = Find-Python
+            if ($py) { break }
+        }
     }
-    if (-not $py) { Fail "Python o'rnatilmadi. https://www.python.org/downloads/ dan 3.12 ni qo'lda o'rnatib, qayta urinib ko'ring." }
+    if (-not $py) {
+        Fail ("Python o'rnatilmadi. Qo'lda o'rnating: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`n" +
+              "  - birinchi oynada 'Add python.exe to PATH' belgisini qo'ying, 'Install Now' bosing`n" +
+              "  - keyin ORNATISH.bat ni qayta bosing`n" +
+              "  Yoki install.log va python_install.log fayllarini yuboring.")
+    }
 }
-Write-Host "Python: $py"
+$pyVer = (& $py -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()
+Write-Host "Python: $py ($pyVer)"
 
 # --- 2. venv va kutubxonalar ---
 Step "Kutubxonalar o'rnatilmoqda"
@@ -73,7 +144,7 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 $venvPy = Join-Path $root "venv\Scripts\python.exe"
 if (Test-Path $venvPy) {
     $ver = & $venvPy -c "import sys; print('%d.%d' % sys.version_info[:2])"
-    if ($ver -ne "3.12") { Remove-Item -Recurse -Force (Join-Path $root "venv") }
+    if ($LASTEXITCODE -ne 0 -or "$ver".Trim() -ne $pyVer) { Remove-Item -Recurse -Force (Join-Path $root "venv") }
 }
 if (-not (Test-Path $venvPy)) { & $py -m venv (Join-Path $root "venv"); if ($LASTEXITCODE) { Fail "venv yaratilmadi" } }
 & $venvPy -m pip install -q --upgrade pip
@@ -132,4 +203,5 @@ Write-Host ""
 Write-Host "Log:        $log"
 Write-Host "Holat:      HOLAT.bat"
 Write-Host "To'xtatish: TOXTATISH.bat"
+try { Stop-Transcript | Out-Null } catch {}
 Read-Host "Yopish uchun Enter"
