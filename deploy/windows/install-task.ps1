@@ -1,5 +1,6 @@
 # Botni Windows'da avtomatik ishga tushadigan qilish (Task Scheduler).
-# Ishga tushirish: faylga o'ng tugma -> "Run with PowerShell"
+# Ishga tushirish: PowerShell'ni "Run as administrator" bilan oching va shu faylni ishga tushiring
+# (kompyuter yoqilganda ishlaydigan vazifa yaratish uchun admin huquqi kerak)
 # Agar "running scripts is disabled" desa, avval PowerShell'da:
 #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
@@ -21,7 +22,8 @@ if (-not (Test-Path (Join-Path $root "venv"))) {
 }
 
 $action    = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$bat`"" -WorkingDirectory $root
-$trigger   = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+# Kompyuter yoqilishi bilan ishga tushadi (parol bilan kirish shart emas, Windows Update qayta yuklasa ham)
+$trigger   = New-ScheduledTaskTrigger -AtStartup
 $settings  = New-ScheduledTaskSettingsSet `
     -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable `
@@ -36,9 +38,12 @@ Start-ScheduledTask -TaskName $name
 # Noutbuk zaryadda turganda uxlamasin (displey o'chishi mumkin)
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
+# Zaryadda qopqoq yopilsa ham uxlamasin (0 = hech narsa qilmaslik)
+powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+powercfg /setactive SCHEME_CURRENT
 
 Write-Host ""
-Write-Host "O'rnatildi: '$name' vazifasi tizimga kirganda ishga tushadi, to'xtasa 1 daqiqada qayta ishga tushadi." -ForegroundColor Green
+Write-Host "O'rnatildi: '$name' vazifasi kompyuter yoqilganda ishga tushadi, to'xtasa 1 daqiqada qayta ishga tushadi." -ForegroundColor Green
 Write-Host "Log: $root\bot.log"
 Write-Host "To'xtatish:  Stop-ScheduledTask -TaskName $name"
 Write-Host "Holat:       Get-ScheduledTask -TaskName $name | Get-ScheduledTaskInfo"
