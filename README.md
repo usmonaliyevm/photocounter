@@ -184,22 +184,18 @@ Mac'ni zaryadda, qopqog'i ochiq holda qoldiring.
 Diqqat: `./run.sh` bilan qo'lda ishga tushirmang, launchd nusxasi bilan to'qnashadi
 ("Conflict: terminated by other getUpdates request").
 
-## Windows noutbukda ishlatish
-Kod Windows'da ham xuddi shunday ishlaydi. Ko'chirish tartibi:
+## Windows noutbukda ishlatish (hozir shu yerda ishlaydi)
+1. Papkani `C:\telegram_bot` ga ko'chiring: kod + `.env` (token) + `data.db` (hisoblar). `venv/` kerak emas.
+2. `ORNATISH.bat` ni ikki marta bosing, "Ha" (admin) deng. U o'zi: Python 3.12 ni o'rnatadi (yo'q bo'lsa),
+   kutubxonalarni o'rnatadi, botni kompyuter yoqilishi bilan (hech kim kirmasa ham) ishga tushadigan qiladi,
+   zaryadda uxlash va qopqoq yopilganda uxlashni o'chiradi, botni ishga tushirib tekshiradi.
+3. Telegram'da `/bugun` yozib tekshiring.
 
-1. Windows'ga Python o'rnating: https://www.python.org/downloads/ (3.11 yoki yangiroq).
-   O'rnatishda **"Add python.exe to PATH"** belgisini qo'ying.
-2. Mac'dagi botni to'xtating (ikki nusxa bir vaqtda ishlamasligi kerak):
-   ```bash
-   launchctl bootout gui/$(id -u)/uz.telegram-bot.photo-counter
-   ```
-3. Loyiha papkasini Windows'ga ko'chiring: `venv/` papkasidan **tashqari** hammasi,
-   jumladan `.env` (token) va `data.db` (hisoblar). Masalan `C:\telegram_bot` ga.
-4. `deploy\windows\install-task.ps1` faylini o'ng tugma → **Run with PowerShell**.
-   Agar skriptlar taqiqlangan desa, PowerShell'da bir marta:
-   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
-5. Tayyor: bot tizimga kirganda o'zi ishga tushadi, to'xtab qolsa 1 daqiqada qayta ishga tushadi,
-   oynasiz fon rejimida ishlaydi. Zaryadda turganda noutbuk uxlamaydi (qopqoq yopilsa uxlaydi:
-   Sozlamalar → Power → "When I close the lid" → *Do nothing*).
+| Fayl | Vazifasi |
+|------|----------|
+| `ORNATISH.bat` | O'rnatish / kod yangilangandan keyin qayta ishga tushirish |
+| `HOLAT.bat` | Bot ishlayaptimi + logning oxiri |
+| `TOXTATISH.bat` | Botni to'xtatish |
 
-Qo'lda ishga tushirish: `deploy\windows\run.bat`. Log: `bot.log`.
+Bot yiqilsa 10 soniyada o'zi qayta turadi. Log: `bot.log`. Noutbuk zaryadda va internetda tursin.
+Ikki nusxa bir vaqtda ishlamasin (Mac yoki boshqa kompyuterda bot o'chiq bo'lsin).
