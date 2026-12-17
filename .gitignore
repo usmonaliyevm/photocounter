@@ -7,3 +7,5 @@ bot.log
 *.session
 *.session-journal
 .DS_Store
+data.db
+*.db-journal
